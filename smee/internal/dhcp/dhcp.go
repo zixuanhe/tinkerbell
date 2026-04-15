@@ -355,6 +355,28 @@ func (i Info) Bootfile(customUC UserClass, ipxeScript, ipxeHTTPBinServer *url.UR
 	return bootfile
 }
 
+// BootfileForProfile returns the bootfile for the requested boot profile.
+func (i Info) BootfileForProfile(profile constant.BootProfile, customUC UserClass, ipxeScript, ipxeHTTPBinServer *url.URL, ipxeTFTPBinServer netip.AddrPort) string {
+	switch profile {
+	case constant.BootProfilePXEChainloadHTTP:
+		if i.UserClass == Tinkerbell || i.UserClass == IPXE || (customUC != "" && i.UserClass == customUC) {
+			if ipxeScript != nil {
+				return ipxeScript.String()
+			}
+			return "/no-ipxe-script-defined"
+		}
+		if i.ClientType == HTTPClient {
+			return i.Bootfile(customUC, ipxeScript, ipxeHTTPBinServer, ipxeTFTPBinServer)
+		}
+		if i.IPXEBinary != "" {
+			return i.IPXEBinary
+		}
+		return "/no-ipxe-script-defined"
+	default:
+		return i.Bootfile(customUC, ipxeScript, ipxeHTTPBinServer, ipxeTFTPBinServer)
+	}
+}
+
 func macAddrFormat(mac net.HardwareAddr, f constant.MACFormat) string {
 	switch f {
 	case constant.MacAddrFormatColon:
@@ -399,6 +421,27 @@ func (i Info) NextServer(ipxeHTTPBinServer *url.URL, ipxeTFTPBinServer netip.Add
 	}
 
 	return nextServer
+}
+
+// NextServerForProfile returns the next-server for the requested boot profile.
+func (i Info) NextServerForProfile(profile constant.BootProfile, customUC UserClass, ipxeScript, ipxeHTTPBinServer *url.URL, ipxeTFTPBinServer netip.AddrPort, publicIP netip.Addr) net.IP {
+	switch profile {
+	case constant.BootProfilePXEChainloadHTTP:
+		if i.UserClass == Tinkerbell || i.UserClass == IPXE || (customUC != "" && i.UserClass == customUC) {
+			if ipxeScript != nil {
+				if ip := net.ParseIP(ipxeScript.Hostname()); ip != nil {
+					return ip
+				}
+			}
+			if publicIP.IsValid() && !publicIP.IsUnspecified() {
+				return publicIP.AsSlice()
+			}
+			return nil
+		}
+		return i.NextServer(ipxeHTTPBinServer, ipxeTFTPBinServer, publicIP)
+	default:
+		return i.NextServer(ipxeHTTPBinServer, ipxeTFTPBinServer, publicIP)
+	}
 }
 
 // AddRPIOpt43 adds the Raspberry PI required option43 sub options to an existing opt 43.

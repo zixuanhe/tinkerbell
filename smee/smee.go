@@ -178,6 +178,8 @@ type DHCP struct {
 	TFTPIP netip.Addr
 	// TFTPPort is the port to use in the DHCP packet for DHCP option 66.
 	TFTPPort uint16
+	// BootProfile controls how Smee performs staged PXE/iPXE boot handoff.
+	BootProfile constant.BootProfile
 	// IPXEHTTPBinaryURL is the URL to the iPXE binary server serving via HTTP.
 	IPXEHTTPBinaryURL *url.URL
 	// IPXEHTTPScript is the URL to the iPXE script to use.
@@ -245,7 +247,8 @@ func NewConfig(c Config, publicIP netip.Addr) *Config {
 				},
 				InjectMacAddress: true,
 			},
-			TFTPPort: DefaultTFFTPPort,
+			TFTPPort:    DefaultTFFTPPort,
+			BootProfile: constant.BootProfileLegacy,
 		},
 		IPXE: IPXE{
 			EmbeddedScriptPatch: "",
@@ -495,6 +498,7 @@ func (c *Config) dhcpHandler(log logr.Logger) (server.Handler, error) {
 				IPXEBinServerHTTP:   &httpBinaryURL,
 				IPXEScriptURL:       ipxeScript,
 				Enabled:             c.DHCP.EnableNetbootOptions,
+				BootProfile:         c.DHCP.BootProfile,
 				InjectMacAddrFormat: c.IPXE.IPXEBinary.InjectMacAddrFormat,
 				IPXEArchMapping:     c.IPXE.IPXEBinary.IPXEArchMapping,
 			},
@@ -512,6 +516,7 @@ func (c *Config) dhcpHandler(log logr.Logger) (server.Handler, error) {
 				IPXEBinServerHTTP:   &httpBinaryURL,
 				IPXEScriptURL:       ipxeScript,
 				Enabled:             c.DHCP.EnableNetbootOptions,
+				BootProfile:         c.DHCP.BootProfile,
 				InjectMacAddrFormat: c.IPXE.IPXEBinary.InjectMacAddrFormat,
 				IPXEArchMapping:     c.IPXE.IPXEBinary.IPXEArchMapping,
 			},
@@ -529,6 +534,7 @@ func (c *Config) dhcpHandler(log logr.Logger) (server.Handler, error) {
 				IPXEBinServerHTTP:   &httpBinaryURL,
 				IPXEScriptURL:       ipxeScript,
 				Enabled:             c.DHCP.EnableNetbootOptions,
+				BootProfile:         c.DHCP.BootProfile,
 				InjectMacAddrFormat: c.IPXE.IPXEBinary.InjectMacAddrFormat,
 				IPXEArchMapping:     c.IPXE.IPXEBinary.IPXEArchMapping,
 			},

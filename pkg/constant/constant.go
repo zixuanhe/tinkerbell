@@ -1,5 +1,7 @@
 package constant
 
+import "fmt"
+
 const (
 	// MacAddrFormatColon is a MAC address format with colon delimiters between pairs of characters.
 	MacAddrFormatColon MACFormat = "colon"
@@ -42,4 +44,36 @@ type IPXEBinary string
 
 func (i IPXEBinary) String() string {
 	return string(i)
+}
+
+const (
+	// BootProfileLegacy preserves Smee's current netboot behavior.
+	BootProfileLegacy BootProfile = "legacy"
+	// BootProfilePXEChainloadHTTP forces a PXE/TFTP first stage and HTTP iPXE script second stage.
+	BootProfilePXEChainloadHTTP BootProfile = "pxe-chainload-http"
+)
+
+// BootProfile describes how Smee should build netboot responses for PXE-capable machines.
+type BootProfile string
+
+func (b BootProfile) String() string {
+	return string(b)
+}
+
+func (b *BootProfile) Set(s string) error {
+	switch BootProfile(s) {
+	case "", BootProfileLegacy, BootProfilePXEChainloadHTTP:
+		if s == "" {
+			*b = BootProfileLegacy
+			return nil
+		}
+		*b = BootProfile(s)
+		return nil
+	default:
+		return fmt.Errorf("invalid boot profile: %q, must be one of [%s, %s]", s, BootProfileLegacy, BootProfilePXEChainloadHTTP)
+	}
+}
+
+func (b *BootProfile) Type() string {
+	return "boot-profile"
 }

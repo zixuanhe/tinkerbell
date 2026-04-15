@@ -96,6 +96,31 @@ func TestNewInfo(t *testing.T) {
 				},
 			},
 		},
+		"valid http client with explicit binary override": {
+			pkt: &dhcpv4.DHCPv4{
+				ClientIPAddr: []byte{0x00, 0x00, 0x00, 0x00},
+				ClientHWAddr: []byte{0x01, 0x02, 0x03, 0x04, 0x05, 0x06},
+				Options: dhcpv4.OptionsFromList(
+					dhcpv4.OptMessageType(dhcpv4.MessageTypeDiscover),
+					dhcpv4.OptClientArch(iana.EFI_X86_64_HTTP),
+					dhcpv4.OptUserClass(Tinkerbell.String()),
+					dhcpv4.OptClassIdentifier(exampleHTTPClient),
+					dhcpv4.OptGeneric(dhcpv4.OptionClientNetworkInterfaceIdentifier, []byte{0x01, 0x02, 0x03, 0x04, 0x05, 0x06}),
+					dhcpv4.OptGeneric(dhcpv4.OptionClientMachineIdentifier, []byte{0x00, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x05, 0x06, 0x07}),
+				),
+			},
+			opts: []InfoOption{
+				WithIPXEBinary("custom.efi"),
+			},
+			want: Info{
+				Arch:            iana.EFI_X86_64_HTTP,
+				Mac:             net.HardwareAddr{0x01, 0x02, 0x03, 0x04, 0x05, 0x06},
+				UserClass:       Tinkerbell,
+				ClientType:      HTTPClient,
+				IsNetbootClient: nil,
+				IPXEBinary:      "custom.efi",
+			},
+		},
 		"valid http client with mac addr format": {
 			pkt: &dhcpv4.DHCPv4{
 				ClientIPAddr: []byte{0x00, 0x00, 0x00, 0x00},
@@ -291,6 +316,17 @@ func TestBootfile(t *testing.T) {
 			},
 			want: "tftp://1.2.3.4:69/01:02:03:04:05:06/undionly.kpxe",
 		},
+		"firmware pxe stage with binary override": {
+			info: Info{
+				UserClass:  IPXE,
+				Mac:        net.HardwareAddr{0x01, 0x02, 0x03, 0x04, 0x05, 0x06},
+				IPXEBinary: "custom.efi",
+			},
+			args: args{
+				ipxeTFTPBinServer: netip.MustParseAddrPort("1.2.3.4:69"),
+			},
+			want: "tftp://1.2.3.4:69/01:02:03:04:05:06/custom.efi",
+		},
 		"no user class": {
 			info: Info{
 				Mac:        net.HardwareAddr{0x01, 0x02, 0x03, 0x04, 0x05, 0x06},
@@ -447,6 +483,134 @@ func TestNextServer(t *testing.T) {
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			got := tt.info.NextServer(tt.args.ipxeHTTPBinServer, tt.args.ipxeTFTPBinServer, tt.args.publicIP)
+			if diff := cmp.Diff(tt.want, got); diff != "" {
+				t.Fatal(diff)
+			}
+		})
+	}
+}
+
+func TestBootfileForProfile(t *testing.T) {
+	tests := map[string]struct {
+		info    Info
+		profile constant.BootProfile
+		script  *url.URL
+		httpBin *url.URL
+		want    string
+	}{
+		"legacy preserves current behavior": {
+			info: Info{
+				IPXEBinary: "ipxe.efi",
+			},
+			profile: constant.BootProfileLegacy,
+			want:    "ipxe.efi",
+		},
+		"pxe-chainload-http uses first-stage binary for firmware PXE": {
+			info: Info{
+				IPXEBinary: "ipxe.efi",
+				ClientType: PXEClient,
+			},
+			profile: constant.BootProfilePXEChainloadHTTP,
+			want:    "ipxe.efi",
+		},
+		"pxe-chainload-http returns script for Tinkerbell user class": {
+			info: Info{
+				IPXEBinary: "ipxe.efi",
+				UserClass:  Tinkerbell,
+			},
+			profile: constant.BootProfilePXEChainloadHTTP,
+			script:  &url.URL{Scheme: "http", Host: "localhost:8181", Path: "/auto.ipxe"},
+			want:    "http://localhost:8181/auto.ipxe",
+		},
+		"pxe-chainload-http returns script for iPXE user class": {
+			info: Info{
+				IPXEBinary: "ipxe.efi",
+				UserClass:  IPXE,
+			},
+			profile: constant.BootProfilePXEChainloadHTTP,
+			script:  &url.URL{Scheme: "http", Host: "localhost:8181", Path: "/auto.ipxe"},
+			want:    "http://localhost:8181/auto.ipxe",
+		},
+		"pxe-chainload-http preserves direct HTTP boot for HTTP firmware": {
+			info: Info{
+				IPXEBinary: "ipxe.efi",
+				ClientType: HTTPClient,
+				Mac:        net.HardwareAddr{0x01, 0x02, 0x03, 0x04, 0x05, 0x06},
+			},
+			profile: constant.BootProfilePXEChainloadHTTP,
+			httpBin: &url.URL{Scheme: "http", Host: "127.0.0.1:8080", Path: "/ipxe/binary"},
+			want:    "http://127.0.0.1:8080/ipxe/binary/01:02:03:04:05:06/ipxe.efi",
+		},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			got := tt.info.BootfileForProfile(tt.profile, "", tt.script, tt.httpBin, netip.AddrPort{})
+			if diff := cmp.Diff(tt.want, got); diff != "" {
+				t.Fatal(diff)
+			}
+		})
+	}
+}
+
+func TestNextServerForProfile(t *testing.T) {
+	scriptURL := &url.URL{Scheme: "http", Host: "127.0.0.1:8181", Path: "/auto.ipxe"}
+	publicIP := netip.MustParseAddr("192.168.1.15")
+	tftp := netip.MustParseAddrPort("192.168.1.20:69")
+
+	tests := map[string]struct {
+		info    Info
+		profile constant.BootProfile
+		script  *url.URL
+		want    net.IP
+	}{
+		"legacy keeps current tftp next server for firmware PXE": {
+			info: Info{
+				IPXEBinary: "ipxe.efi",
+				ClientType: PXEClient,
+			},
+			profile: constant.BootProfileLegacy,
+			want:    net.ParseIP("192.168.1.20"),
+		},
+		"pxe-chainload-http keeps tftp next server for firmware PXE": {
+			info: Info{
+				IPXEBinary: "ipxe.efi",
+				ClientType: PXEClient,
+			},
+			profile: constant.BootProfilePXEChainloadHTTP,
+			want:    net.ParseIP("192.168.1.20"),
+		},
+		"pxe-chainload-http preserves HTTP next server for native HTTP firmware": {
+			info: Info{
+				IPXEBinary: "ipxe.efi",
+				ClientType: HTTPClient,
+			},
+			profile: constant.BootProfilePXEChainloadHTTP,
+			want:    net.ParseIP("127.0.0.1"),
+		},
+		"pxe-chainload-http uses script host for second stage": {
+			info: Info{
+				IPXEBinary: "ipxe.efi",
+				UserClass:  Tinkerbell,
+			},
+			profile: constant.BootProfilePXEChainloadHTTP,
+			script:  scriptURL,
+			want:    net.ParseIP("127.0.0.1"),
+		},
+		"pxe-chainload-http falls back to public ip for non-ip script host": {
+			info: Info{
+				IPXEBinary: "ipxe.efi",
+				UserClass:  Tinkerbell,
+			},
+			profile: constant.BootProfilePXEChainloadHTTP,
+			script:  &url.URL{Scheme: "http", Host: "boot.example.com:8181", Path: "/auto.ipxe"},
+			want:    publicIP.AsSlice(),
+		},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			got := tt.info.NextServerForProfile(tt.profile, "", tt.script, &url.URL{Scheme: "http", Host: "127.0.0.1:8080", Path: "/ipxe/binary"}, tftp, publicIP)
 			if diff := cmp.Diff(tt.want, got); diff != "" {
 				t.Fatal(diff)
 			}

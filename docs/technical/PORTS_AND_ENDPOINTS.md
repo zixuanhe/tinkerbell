@@ -150,6 +150,10 @@ Key DHCP options set:
 Serves iPXE firmware binaries for initial PXE boot. Machines chain-load from
 TFTP → iPXE binary → HTTP iPXE script → OS kernel/initrd over HTTP.
 
+When `--dhcp-boot-profile=pxe-chainload-http` is enabled, this TFTP first stage
+becomes the explicit boot contract for NIC firmware that supports PXE but does
+not support native firmware HTTP boot.
+
 - Block size: 512 bytes (configurable)
 - Single-port mode: enabled by default
 - Timeout: 10 seconds per request

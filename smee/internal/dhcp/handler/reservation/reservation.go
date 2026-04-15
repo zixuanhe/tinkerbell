@@ -61,6 +61,9 @@ type Netboot struct {
 	// Enabled is whether to enable sending netboot DHCP options.
 	Enabled bool
 
+	// BootProfile selects the staged PXE/iPXE handoff behavior.
+	BootProfile constant.BootProfile
+
 	// UserClass (for network booting) allows a custom DHCP option 77 to be used to break out of an iPXE loop.
 	UserClass dhcp.UserClass
 

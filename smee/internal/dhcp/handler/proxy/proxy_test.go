@@ -16,7 +16,9 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/insomniacslk/dhcp/dhcpv4"
+	"github.com/insomniacslk/dhcp/iana"
 	"github.com/tinkerbell/tinkerbell/api/v1alpha1/tinkerbell"
+	"github.com/tinkerbell/tinkerbell/pkg/constant"
 	"github.com/tinkerbell/tinkerbell/pkg/data"
 	"github.com/tinkerbell/tinkerbell/smee/internal/dhcp"
 	"golang.org/x/net/ipv4"
@@ -274,6 +276,140 @@ func TestHandle(t *testing.T) {
 			},
 			wantErr: false,
 		},
+		"pxe-chainload-http firmware stage returns first-stage binary": {
+			handler: Handler{
+				Log:     logr.Discard(),
+				Backend: &mockBackend{allowNetboot: true},
+				Netboot: Netboot{
+					Enabled:           true,
+					BootProfile:       constant.BootProfilePXEChainloadHTTP,
+					IPXEBinServerTFTP: binServerTFTP,
+					IPXEBinServerHTTP: binServerHTTP,
+					IPXEScriptURL:     ipxeScript,
+				},
+				IPAddr: ip,
+			},
+			pkt: &dhcpv4.DHCPv4{
+				OpCode:       dhcpv4.OpcodeBootRequest,
+				ClientHWAddr: []byte{1, 2, 3, 4, 5, 6},
+				Options: dhcpv4.OptionsFromList(
+					dhcpv4.OptMessageType(dhcpv4.MessageTypeDiscover),
+					dhcpv4.OptClassIdentifier("PXEClient:Arch:00000:UNDI:002001"),
+					dhcpv4.OptClientArch(9),
+					dhcpv4.OptGeneric(dhcpv4.OptionClientNetworkInterfaceIdentifier, []byte{1, 2, 3, 4}),
+					dhcpv4.OptGeneric(dhcpv4.OptionClientMachineIdentifier, []byte{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}),
+				),
+			},
+			peer: &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 68},
+			md:   &dhcp.Metadata{IfName: lo.Name, IfIndex: lo.Index},
+			want: &dhcpv4.DHCPv4{
+				OpCode:         dhcpv4.OpcodeBootReply,
+				ClientHWAddr:   []byte{1, 2, 3, 4, 5, 6},
+				ClientIPAddr:   []byte{0, 0, 0, 0},
+				YourIPAddr:     []byte{0, 0, 0, 0},
+				ServerIPAddr:   []byte{127, 0, 0, 1},
+				GatewayIPAddr:  []byte{0, 0, 0, 0},
+				ServerHostName: "127.0.0.1",
+				BootFileName:   "ipxe.efi",
+				Options: dhcpv4.OptionsFromList(
+					dhcpv4.OptMessageType(dhcpv4.MessageTypeOffer),
+					dhcpv4.OptServerIdentifier(net.IP{127, 0, 0, 1}),
+					dhcpv4.OptClassIdentifier("PXEClient"),
+					dhcpv4.OptGeneric(dhcpv4.OptionClientMachineIdentifier, []byte{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}),
+					dhcpv4.OptGeneric(dhcpv4.OptionVendorSpecificInformation, dhcpv4.Options{6: []byte{8}}.ToBytes()),
+				),
+			},
+		},
+		"pxe-chainload-http iPXE stage returns script url": {
+			handler: Handler{
+				Log:     logr.Discard(),
+				Backend: &mockBackend{allowNetboot: true},
+				Netboot: Netboot{
+					Enabled:           true,
+					BootProfile:       constant.BootProfilePXEChainloadHTTP,
+					IPXEBinServerTFTP: binServerTFTP,
+					IPXEBinServerHTTP: binServerHTTP,
+					IPXEScriptURL:     ipxeScript,
+				},
+				IPAddr: ip,
+			},
+			pkt: &dhcpv4.DHCPv4{
+				OpCode:       dhcpv4.OpcodeBootRequest,
+				ClientHWAddr: []byte{1, 2, 3, 4, 5, 6},
+				Options: dhcpv4.OptionsFromList(
+					dhcpv4.OptMessageType(dhcpv4.MessageTypeRequest),
+					dhcpv4.OptClassIdentifier("PXEClient:Arch:00000:UNDI:002001"),
+					dhcpv4.OptClientArch(9),
+					dhcpv4.OptUserClass("Tinkerbell"),
+					dhcpv4.OptGeneric(dhcpv4.OptionClientNetworkInterfaceIdentifier, []byte{1, 2, 3, 4}),
+					dhcpv4.OptGeneric(dhcpv4.OptionClientMachineIdentifier, []byte{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}),
+				),
+			},
+			peer: &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 68},
+			md:   &dhcp.Metadata{IfName: lo.Name, IfIndex: lo.Index},
+			want: &dhcpv4.DHCPv4{
+				OpCode:         dhcpv4.OpcodeBootReply,
+				ClientHWAddr:   []byte{1, 2, 3, 4, 5, 6},
+				ClientIPAddr:   []byte{0, 0, 0, 0},
+				YourIPAddr:     []byte{0, 0, 0, 0},
+				ServerIPAddr:   []byte{127, 0, 0, 1},
+				GatewayIPAddr:  []byte{0, 0, 0, 0},
+				ServerHostName: "127.0.0.1",
+				BootFileName:   "http://localhost/script.ipxe",
+				Options: dhcpv4.OptionsFromList(
+					dhcpv4.OptMessageType(dhcpv4.MessageTypeAck),
+					dhcpv4.OptServerIdentifier(net.IP{127, 0, 0, 1}),
+					dhcpv4.OptClassIdentifier("PXEClient"),
+					dhcpv4.OptGeneric(dhcpv4.OptionClientMachineIdentifier, []byte{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}),
+					dhcpv4.OptGeneric(dhcpv4.OptionVendorSpecificInformation, dhcpv4.Options{6: []byte{8}}.ToBytes()),
+				),
+			},
+		},
+		"pxe-chainload-http preserves native HTTP firmware boot": {
+			handler: Handler{
+				Log:     logr.Discard(),
+				Backend: &mockBackend{allowNetboot: true},
+				Netboot: Netboot{
+					Enabled:           true,
+					BootProfile:       constant.BootProfilePXEChainloadHTTP,
+					IPXEBinServerTFTP: binServerTFTP,
+					IPXEBinServerHTTP: binServerHTTP,
+					IPXEScriptURL:     ipxeScript,
+				},
+				IPAddr: ip,
+			},
+			pkt: &dhcpv4.DHCPv4{
+				OpCode:       dhcpv4.OpcodeBootRequest,
+				ClientHWAddr: []byte{1, 2, 3, 4, 5, 6},
+				Options: dhcpv4.OptionsFromList(
+					dhcpv4.OptMessageType(dhcpv4.MessageTypeDiscover),
+					dhcpv4.OptClassIdentifier("HTTPClient:Arch:00016:UNDI:003001"),
+					dhcpv4.OptClientArch(16),
+					dhcpv4.OptGeneric(dhcpv4.OptionClientNetworkInterfaceIdentifier, []byte{1, 2, 3, 4}),
+					dhcpv4.OptGeneric(dhcpv4.OptionClientMachineIdentifier, []byte{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}),
+				),
+			},
+			peer: &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 68},
+			md:   &dhcp.Metadata{IfName: lo.Name, IfIndex: lo.Index},
+			want: &dhcpv4.DHCPv4{
+				OpCode:         dhcpv4.OpcodeBootReply,
+				ClientHWAddr:   []byte{1, 2, 3, 4, 5, 6},
+				ClientIPAddr:   []byte{0, 0, 0, 0},
+				YourIPAddr:     []byte{0, 0, 0, 0},
+				ServerIPAddr:   []byte{127, 0, 0, 1},
+				GatewayIPAddr:  []byte{0, 0, 0, 0},
+				ServerHostName: "127.0.0.1",
+				BootFileName:   "http://localhost:8080/01:02:03:04:05:06/ipxe.efi",
+				Options: dhcpv4.OptionsFromList(
+					dhcpv4.OptMessageType(dhcpv4.MessageTypeOffer),
+					dhcpv4.OptServerIdentifier(net.IP{127, 0, 0, 1}),
+					dhcpv4.OptClassIdentifier("HTTPClient"),
+					dhcpv4.OptGeneric(dhcpv4.OptionClientMachineIdentifier, []byte{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}),
+					dhcpv4.OptGeneric(dhcpv4.OptionVendorSpecificInformation, dhcpv4.Options{6: []byte{8}}.ToBytes()),
+				),
+			},
+			wantErr: false,
+		},
 	}
 
 	for name, tt := range tests {
@@ -332,6 +468,220 @@ func TestHandle(t *testing.T) {
 				}
 			} else if msg != nil {
 				t.Fatal("expected no response, but got one")
+			}
+		})
+	}
+}
+
+type mockPXENIC struct {
+	mac       net.HardwareAddr
+	arch      iana.Arch
+	classID   string
+	userClass string
+}
+
+func (n mockPXENIC) packet(msgType dhcpv4.MessageType) *dhcpv4.DHCPv4 {
+	opts := []dhcpv4.Option{
+		dhcpv4.OptMessageType(msgType),
+		dhcpv4.OptClassIdentifier(n.classID),
+		dhcpv4.OptClientArch(n.arch),
+		dhcpv4.OptGeneric(dhcpv4.OptionClientNetworkInterfaceIdentifier, []byte{0x01, 0x02, 0x03, 0x04}),
+		dhcpv4.OptGeneric(dhcpv4.OptionClientMachineIdentifier, []byte{0x00, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x00, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a}),
+	}
+	if n.userClass != "" {
+		opts = append(opts, dhcpv4.OptUserClass(n.userClass))
+	}
+	return &dhcpv4.DHCPv4{
+		OpCode:       dhcpv4.OpcodeBootRequest,
+		ClientHWAddr: n.mac,
+		Options:      dhcpv4.OptionsFromList(opts...),
+	}
+}
+
+func respondToMockPXENIC(t *testing.T, h Handler, req *dhcpv4.DHCPv4) *dhcpv4.DHCPv4 {
+	t.Helper()
+
+	conn, err := nettest.NewLocalPacketListener("udp")
+	if err != nil {
+		t.Fatal("1", err)
+	}
+	defer conn.Close()
+
+	pc, err := net.ListenPacket("udp4", ":0")
+	if err != nil {
+		t.Fatal("2", err)
+	}
+	defer pc.Close()
+
+	peer := &net.UDPAddr{IP: net.IP{127, 0, 0, 1}, Port: pc.LocalAddr().(*net.UDPAddr).Port}
+	con := ipv4.NewPacketConn(conn)
+	if err := con.SetControlMessage(ipv4.FlagInterface, true); err != nil {
+		t.Fatal(err)
+	}
+
+	lo, err := net.InterfaceByName("lo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.Handle(context.Background(), con, dhcp.Packet{Peer: peer, Pkt: req, Md: &dhcp.Metadata{IfName: lo.Name, IfIndex: lo.Index}})
+
+	msg, err := clientResponse(pc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return msg
+}
+
+func TestMockPXENICBootModes(t *testing.T) {
+	const (
+		httpClientClass = "HTTPClient:Arch:00016:UNDI:003001"
+		pxeClientClass  = "PXEClient:Arch:00000:UNDI:002001"
+	)
+
+	ip := netip.MustParseAddr("127.0.0.1")
+	binServerTFTP := netip.AddrPortFrom(ip, 69)
+	binServerHTTP, _ := url.Parse("http://localhost:8080")
+	ipxeScript := func(*dhcpv4.DHCPv4) *url.URL {
+		u, _ := url.Parse("http://localhost/script.ipxe")
+		return u
+	}
+
+	tests := []struct {
+		name  string
+		h     Handler
+		steps []struct {
+			req  mockPXENIC
+			msg  dhcpv4.MessageType
+			want *dhcpv4.DHCPv4
+		}
+	}{
+		{
+			name: "native HTTP firmware",
+			h: Handler{
+				Log:     logr.Discard(),
+				Backend: &mockBackend{allowNetboot: true},
+				Netboot: Netboot{
+					Enabled:           true,
+					BootProfile:       constant.BootProfileLegacy,
+					IPXEBinServerHTTP: binServerHTTP,
+					IPXEBinServerTFTP: binServerTFTP,
+					IPXEScriptURL:     ipxeScript,
+				},
+				IPAddr: ip,
+			},
+			steps: []struct {
+				req  mockPXENIC
+				msg  dhcpv4.MessageType
+				want *dhcpv4.DHCPv4
+			}{
+				{
+					req: mockPXENIC{
+						mac:     net.HardwareAddr{0x01, 0x02, 0x03, 0x04, 0x05, 0x06},
+						arch:    iana.EFI_X86_64_HTTP,
+						classID: httpClientClass,
+					},
+					msg: dhcpv4.MessageTypeDiscover,
+					want: &dhcpv4.DHCPv4{
+						OpCode:         dhcpv4.OpcodeBootReply,
+						ClientHWAddr:   []byte{0x01, 0x02, 0x03, 0x04, 0x05, 0x06},
+						ClientIPAddr:   []byte{0, 0, 0, 0},
+						YourIPAddr:     []byte{0, 0, 0, 0},
+						ServerIPAddr:   []byte{127, 0, 0, 1},
+						GatewayIPAddr:  []byte{0, 0, 0, 0},
+						ServerHostName: "127.0.0.1",
+						BootFileName:   "http://localhost:8080/01:02:03:04:05:06/ipxe.efi",
+						Options: dhcpv4.OptionsFromList(
+							dhcpv4.OptMessageType(dhcpv4.MessageTypeOffer),
+							dhcpv4.OptServerIdentifier(net.IP{127, 0, 0, 1}),
+							dhcpv4.OptClassIdentifier("HTTPClient"),
+							dhcpv4.OptGeneric(dhcpv4.OptionClientMachineIdentifier, []byte{0x00, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x00, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a}),
+							dhcpv4.OptGeneric(dhcpv4.OptionVendorSpecificInformation, dhcpv4.Options{6: []byte{8}}.ToBytes()),
+						),
+					},
+				},
+			},
+		},
+		{
+			name: "pxe-only firmware chainloads iPXE then HTTP script",
+			h: Handler{
+				Log:     logr.Discard(),
+				Backend: &mockBackend{allowNetboot: true},
+				Netboot: Netboot{
+					Enabled:           true,
+					BootProfile:       constant.BootProfilePXEChainloadHTTP,
+					IPXEBinServerHTTP: binServerHTTP,
+					IPXEBinServerTFTP: binServerTFTP,
+					IPXEScriptURL:     ipxeScript,
+				},
+				IPAddr: ip,
+			},
+			steps: []struct {
+				req  mockPXENIC
+				msg  dhcpv4.MessageType
+				want *dhcpv4.DHCPv4
+			}{
+				{
+					req: mockPXENIC{
+						mac:     net.HardwareAddr{0x01, 0x02, 0x03, 0x04, 0x05, 0x07},
+						arch:    iana.EFI_X86_64,
+						classID: pxeClientClass,
+					},
+					msg: dhcpv4.MessageTypeDiscover,
+					want: &dhcpv4.DHCPv4{
+						OpCode:         dhcpv4.OpcodeBootReply,
+						ClientHWAddr:   []byte{0x01, 0x02, 0x03, 0x04, 0x05, 0x07},
+						ClientIPAddr:   []byte{0, 0, 0, 0},
+						YourIPAddr:     []byte{0, 0, 0, 0},
+						ServerIPAddr:   []byte{127, 0, 0, 1},
+						GatewayIPAddr:  []byte{0, 0, 0, 0},
+						ServerHostName: "127.0.0.1",
+						BootFileName:   "ipxe.efi",
+						Options: dhcpv4.OptionsFromList(
+							dhcpv4.OptMessageType(dhcpv4.MessageTypeOffer),
+							dhcpv4.OptServerIdentifier(net.IP{127, 0, 0, 1}),
+							dhcpv4.OptClassIdentifier("PXEClient"),
+							dhcpv4.OptGeneric(dhcpv4.OptionClientMachineIdentifier, []byte{0x00, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x00, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a}),
+							dhcpv4.OptGeneric(dhcpv4.OptionVendorSpecificInformation, dhcpv4.Options{6: []byte{8}}.ToBytes()),
+						),
+					},
+				},
+				{
+					req: mockPXENIC{
+						mac:       net.HardwareAddr{0x01, 0x02, 0x03, 0x04, 0x05, 0x07},
+						arch:      iana.EFI_X86_64,
+						classID:   pxeClientClass,
+						userClass: dhcp.Tinkerbell.String(),
+					},
+					msg: dhcpv4.MessageTypeRequest,
+					want: &dhcpv4.DHCPv4{
+						OpCode:         dhcpv4.OpcodeBootReply,
+						ClientHWAddr:   []byte{0x01, 0x02, 0x03, 0x04, 0x05, 0x07},
+						ClientIPAddr:   []byte{0, 0, 0, 0},
+						YourIPAddr:     []byte{0, 0, 0, 0},
+						ServerIPAddr:   []byte{127, 0, 0, 1},
+						GatewayIPAddr:  []byte{0, 0, 0, 0},
+						ServerHostName: "127.0.0.1",
+						BootFileName:   "http://localhost/script.ipxe",
+						Options: dhcpv4.OptionsFromList(
+							dhcpv4.OptMessageType(dhcpv4.MessageTypeAck),
+							dhcpv4.OptServerIdentifier(net.IP{127, 0, 0, 1}),
+							dhcpv4.OptClassIdentifier("PXEClient"),
+							dhcpv4.OptGeneric(dhcpv4.OptionClientMachineIdentifier, []byte{0x00, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x00, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a}),
+							dhcpv4.OptGeneric(dhcpv4.OptionVendorSpecificInformation, dhcpv4.Options{6: []byte{8}}.ToBytes()),
+						),
+					},
+				},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for idx, step := range tt.steps {
+				got := respondToMockPXENIC(t, tt.h, step.req.packet(step.msg))
+				if diff := cmp.Diff(got, step.want, cmpopts.IgnoreUnexported(dhcpv4.DHCPv4{})); diff != "" {
+					t.Fatalf("%s step %d mismatch (-got +want):\n%s", tt.name, idx+1, diff)
+				}
 			}
 		})
 	}

@@ -52,6 +52,7 @@ func RegisterSmeeFlags(fs *Set, sc *SmeeConfig) {
 	fs.Register(DHCPSyslogIP, &ntip.Addr{Addr: &sc.Config.DHCP.SyslogIP})
 	fs.Register(DHCPTftpIP, &ntip.Addr{Addr: &sc.Config.DHCP.TFTPIP})
 	fs.Register(DHCPTftpPort, ffval.NewValueDefault(&sc.Config.DHCP.TFTPPort, sc.Config.DHCP.TFTPPort))
+	fs.Register(DHCPBootProfile, &sc.Config.DHCP.BootProfile)
 	fs.Register(DHCPIPXEHTTPScriptInjectMac, ffval.NewValueDefault(&sc.Config.DHCP.IPXEHTTPScript.InjectMacAddress, sc.Config.DHCP.IPXEHTTPScript.InjectMacAddress))
 	fs.Register(DHCPIPXEHTTPBinaryURLScheme, ffval.NewValueDefault(&sc.Config.DHCP.IPXEHTTPBinaryURL.Scheme, sc.Config.DHCP.IPXEHTTPBinaryURL.Scheme))
 	fs.Register(DHCPIPXEHTTPBinaryURLHost, ffval.NewValueDefault(&sc.DHCPIPXEBinary.Host, sc.DHCPIPXEBinary.Host))
@@ -272,6 +273,11 @@ var DHCPTftpIP = Config{
 var DHCPTftpPort = Config{
 	Name:  "dhcp-tftp-port",
 	Usage: "[dhcp] TFTP server port to use in DHCP packets (opt 66, etc)",
+}
+
+var DHCPBootProfile = Config{
+	Name:  "dhcp-boot-profile",
+	Usage: fmt.Sprintf("[dhcp] DHCP netboot profile (%s, %s)", constant.BootProfileLegacy, constant.BootProfilePXEChainloadHTTP),
 }
 
 var DHCPIPXEHTTPBinaryURLScheme = Config{

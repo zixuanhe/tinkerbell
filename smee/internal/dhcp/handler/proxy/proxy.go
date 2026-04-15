@@ -85,6 +85,9 @@ type Netboot struct {
 	// Enabled is whether to enable sending netboot DHCP options.
 	Enabled bool
 
+	// BootProfile selects the staged PXE/iPXE handoff behavior.
+	BootProfile constant.BootProfile
+
 	// UserClass (for network booting) allows a custom DHCP option 77 to be used to break out of an iPXE loop.
 	UserClass dhcp.UserClass
 
@@ -187,7 +190,7 @@ func (h *Handler) Handle(ctx context.Context, conn *ipv4.PacketConn, dp dhcp.Pac
 
 	// Set option 54, without this the pxe client will try to broadcast a request message to port 4011 for the ipxe binary. only found to be needed for PXEClient but not prohibitive for HTTPClient.
 	// probably will want this to be the public IP of the proxyDHCP server
-	ns := i.NextServer(h.Netboot.IPXEBinServerHTTP, h.Netboot.IPXEBinServerTFTP, h.IPAddr)
+	ns := i.NextServerForProfile(h.Netboot.BootProfile, h.Netboot.UserClass, h.Netboot.IPXEScriptURL(dp.Pkt), h.Netboot.IPXEBinServerHTTP, h.Netboot.IPXEBinServerTFTP, h.IPAddr)
 	reply.UpdateOption(dhcpv4.OptServerIdentifier(ns))
 	// add the siaddr (IP address of next server) dhcp packet header to a given packet pkt.
 	// see https://datatracker.ietf.org/doc/html/rfc2131#section-2
@@ -228,7 +231,7 @@ func (h *Handler) Handle(ctx context.Context, conn *ipv4.PacketConn, dp dhcp.Pac
 
 	// set bootfile header
 	// TODO(jacobweinstock): plum through the custom user class.
-	reply.BootFileName = i.Bootfile("", h.Netboot.IPXEScriptURL(dp.Pkt), h.Netboot.IPXEBinServerHTTP, h.Netboot.IPXEBinServerTFTP)
+	reply.BootFileName = i.BootfileForProfile(h.Netboot.BootProfile, h.Netboot.UserClass, h.Netboot.IPXEScriptURL(dp.Pkt), h.Netboot.IPXEBinServerHTTP, h.Netboot.IPXEBinServerTFTP)
 	if hw.Netboot != nil && !hw.Netboot.AllowNetboot {
 		// if the netboot is not allowed, set the boot file name to "/<mac address>/netboot-not-allowed"
 		// this follows the same pattern and keeps the same user experience as the reservation handler.
@@ -240,6 +243,7 @@ func (h *Handler) Handle(ctx context.Context, conn *ipv4.PacketConn, dp dhcp.Pac
 	log.Info(
 		"received DHCP packet",
 		"type", dp.Pkt.MessageType().String(),
+		"bootProfile", h.Netboot.BootProfile.String(),
 		"clientType", i.ClientTypeFrom().String(),
 		"userClass", i.UserClassFrom().String(),
 	)

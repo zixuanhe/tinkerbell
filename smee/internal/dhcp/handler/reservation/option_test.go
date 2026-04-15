@@ -16,6 +16,7 @@ import (
 	"github.com/insomniacslk/dhcp/dhcpv4"
 	"github.com/insomniacslk/dhcp/iana"
 	"github.com/insomniacslk/dhcp/rfc1035label"
+	"github.com/tinkerbell/tinkerbell/pkg/constant"
 	dhcpotel "github.com/tinkerbell/tinkerbell/pkg/otel"
 	"github.com/tinkerbell/tinkerbell/smee/internal/dhcp"
 	oteldhcp "github.com/tinkerbell/tinkerbell/smee/internal/dhcp/otel"
@@ -310,6 +311,51 @@ func TestBootfileAndNextServer(t *testing.T) {
 			wantBootFile: "undionly.kpxe",
 			wantNextSrv:  net.ParseIP("192.168.6.5"),
 		},
+		"pxe-chainload-http firmware stage uses tftp binary": {
+			server: &Handler{
+				Log: logr.Discard(),
+				Netboot: Netboot{
+					BootProfile: constant.BootProfilePXEChainloadHTTP,
+				},
+			},
+			args: args{
+				pkt: &dhcpv4.DHCPv4{
+					ClientHWAddr: net.HardwareAddr{0x01, 0x02, 0x03, 0x04, 0x05, 0x07},
+					Options: dhcpv4.OptionsFromList(
+						dhcpv4.OptClientArch(iana.INTEL_X86PC),
+						dhcpv4.OptClassIdentifier("PXEClient:Arch:00000:UNDI:002001"),
+					),
+				},
+				tftp:    netip.MustParseAddrPort("192.168.6.5:69"),
+				ipxe:    &url.URL{Scheme: "http", Host: "127.0.0.1:8181"},
+				iscript: &url.URL{Scheme: "http", Host: "127.0.0.1:8181", Path: "/auto.ipxe"},
+			},
+			wantBootFile: "undionly.kpxe",
+			wantNextSrv:  net.ParseIP("192.168.6.5"),
+		},
+		"pxe-chainload-http second stage uses http script": {
+			server: &Handler{
+				Log: logr.Discard(),
+				Netboot: Netboot{
+					BootProfile: constant.BootProfilePXEChainloadHTTP,
+				},
+			},
+			args: args{
+				pkt: &dhcpv4.DHCPv4{
+					ClientHWAddr: net.HardwareAddr{0x01, 0x02, 0x03, 0x04, 0x05, 0x07},
+					Options: dhcpv4.OptionsFromList(
+						dhcpv4.OptClientArch(iana.INTEL_X86PC),
+						dhcpv4.OptUserClass(dhcp.Tinkerbell.String()),
+						dhcpv4.OptClassIdentifier("PXEClient:Arch:00000:UNDI:002001"),
+					),
+				},
+				tftp:    netip.MustParseAddrPort("192.168.6.5:69"),
+				ipxe:    &url.URL{Scheme: "http", Host: "127.0.0.1:8181"},
+				iscript: &url.URL{Scheme: "http", Host: "127.0.0.1:8181", Path: "/auto.ipxe"},
+			},
+			wantBootFile: "http://127.0.0.1:8181/auto.ipxe",
+			wantNextSrv:  net.ParseIP("127.0.0.1"),
+		},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -368,6 +414,34 @@ func TestSetNetworkBootOpts(t *testing.T) {
 				n: &dhcp.Netboot{AllowNetboot: true, IPXEScriptURL: &url.URL{Scheme: "http", Host: "localhost:8181", Path: "/01:02:03:04:05:06/auto.ipxe"}},
 			},
 			want: &dhcpv4.DHCPv4{BootFileName: "http://localhost:8181/01:02:03:04:05:06/auto.ipxe", Options: dhcpv4.OptionsFromList(
+				dhcpv4.OptGeneric(dhcpv4.OptionVendorSpecificInformation, dhcpv4.Options{
+					6:  []byte{8},
+					69: oteldhcp.TraceparentFromContext(context.Background()),
+				}.ToBytes()),
+				dhcpv4.OptClassIdentifier("HTTPClient"),
+			)},
+		},
+		"netboot allowed, hardware script overrides global": {
+			server: &Handler{Log: logr.Discard(), Netboot: Netboot{IPXEScriptURL: func(*dhcpv4.DHCPv4) *url.URL {
+				return &url.URL{Scheme: "http", Host: "localhost:8181", Path: "/global/auto.ipxe"}
+			}}},
+			args: args{
+				in0: context.Background(),
+				m: &dhcpv4.DHCPv4{
+					ClientHWAddr: net.HardwareAddr{0x01, 0x02, 0x03, 0x04, 0x05, 0x06},
+					Options: dhcpv4.OptionsFromList(
+						dhcpv4.OptUserClass(dhcp.Tinkerbell.String()),
+						dhcpv4.OptClassIdentifier("HTTPClient:xxxxx"),
+						dhcpv4.OptClientArch(iana.EFI_X86_64_HTTP),
+					),
+				},
+				n: &dhcp.Netboot{
+					AllowNetboot:  true,
+					IPXEScriptURL: &url.URL{Scheme: "http", Host: "localhost:8181", Path: "/hardware/auto.ipxe"},
+					IPXEBinary:    "ipxe.efi",
+				},
+			},
+			want: &dhcpv4.DHCPv4{BootFileName: "http://localhost:8181/hardware/auto.ipxe", Options: dhcpv4.OptionsFromList(
 				dhcpv4.OptGeneric(dhcpv4.OptionVendorSpecificInformation, dhcpv4.Options{
 					6:  []byte{8},
 					69: oteldhcp.TraceparentFromContext(context.Background()),

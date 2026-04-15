@@ -44,3 +44,48 @@ To enable this mode set the CLI flag `--dhcp-enabled=false` or the environment v
 ## Interoperability with other DHCP servers
 
 When a DHCP server exists on the network, Tinkerbell should be set to run `proxy` or `auto-proxy` mode. This will allow Tinkerbell to provide the next boot information to clients that request it and the existing DHCP server will provide IP address information. Layer 2 access to machines or a DHCP relay agent that will forward the DHCP requests to Tinkerbell is required.
+
+## Boot Profiles
+
+Smee can shape the netboot handoff differently for machines that need different
+firmware boot behavior. The DHCP mode still controls whether Tinkerbell assigns
+IP addresses, but the boot profile controls how first-stage and second-stage
+boot artifacts are selected.
+
+### Legacy Boot Profile
+
+The default boot profile is `legacy`. It preserves the current boot behavior and
+existing deployment compatibility.
+
+#### Legacy Configuration
+
+This is the default behavior. To set it explicitly use the CLI flag
+`--dhcp-boot-profile=legacy` or the environment variable
+`TINKERBELL_DHCP_BOOT_PROFILE=legacy`.
+
+### PXE Chainload HTTP Boot Profile
+
+Use `pxe-chainload-http` for machines whose NIC firmware supports PXE but does
+not support native firmware HTTP boot.
+
+Before this profile, that hardware was not reliably operable as a first-class
+mode because the correct PXE -> iPXE -> HTTP handoff had to be reconstructed
+from implicit DHCP logic, architecture mapping, and existing TFTP/HTTP
+endpoints. The NIC firmware could boot a first-stage artifact over PXE/TFTP,
+but it could not fetch an HTTP boot artifact directly in firmware.
+
+With `pxe-chainload-http` enabled:
+
+1. the firmware PXE client receives an iPXE binary over TFTP
+2. once iPXE is running, Smee detects the iPXE stage
+3. the iPXE client receives the HTTP URL for `auto.ipxe`
+4. iPXE continues loading later provisioning artifacts over HTTP
+
+This works because the NIC firmware only performs PXE/TFTP, which it supports,
+and HTTP is deferred until iPXE takes over networking.
+
+#### PXE Chainload HTTP Configuration
+
+To enable this mode use the CLI flag
+`--dhcp-boot-profile=pxe-chainload-http` or the environment variable
+`TINKERBELL_DHCP_BOOT_PROFILE=pxe-chainload-http`.
